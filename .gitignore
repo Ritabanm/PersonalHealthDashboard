@@ -1,0 +1,19 @@
+# Personal Apple Health Data — NEVER commit!
+export.xml
+export_cda.xml
+*.xml
+*.zip
+workout-routes/
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.csv
+
+# OS & Python artifacts
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env

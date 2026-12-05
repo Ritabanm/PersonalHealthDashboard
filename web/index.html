@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Private Apple Health Dashboard · Gemma 4 On-Device</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0a0c10;
+      --surface: #12151d;
+      --surface-2: #181c27;
+      --border: #242938;
+      --text: #eef1f7;
+      --muted: #8b93a7;
+      --red: #ff375f;
+      --green: #30d158;
+      --cyan: #64d2ff;
+      --indigo: #5e5ce6;
+      --purple: #bf5af2;
+      --orange: #ff9f0a;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.45; overflow-x: hidden;
+    }
+    header {
+      position: sticky; top: 0; z-index: 50;
+      background: rgba(10, 12, 16, 0.9); backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-dot {
+      width: 34px; height: 34px; border-radius: 10px;
+      background: linear-gradient(135deg, var(--red), var(--purple));
+      display: grid; place-items: center; font-size: 16px;
+    }
+    .brand h1 { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .privacy-pill {
+      font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 99px;
+      background: rgba(48, 209, 88, 0.14); color: var(--green); border: 1px solid rgba(48, 209, 88, 0.3);
+    }
+    .brand .sub { font-size: 11px; color: var(--muted); }
+    .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .pill-group {
+      display: flex; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 3px; gap: 2px;
+    }
+    .pill {
+      background: transparent; border: none; color: var(--muted);
+      padding: 5px 11px; border-radius: 7px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .pill:hover { color: var(--text); }
+    .pill.active { background: var(--surface-2); color: var(--text); }
+    .btn {
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+      padding: 7px 12px; border-radius: 9px; font-size: 12px; font-weight: 600;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn:hover { border-color: #3a4259; background: #1f2433; }
+    .btn-primary { background: linear-gradient(135deg, #5e5ce6, #bf5af2); border-color: transparent; }
+    .btn-danger { color: var(--red); border-color: rgba(255,55,95,0.3); }
+
+    /* Empty Onboarding State */
+    #onboarding {
+      max-width: 680px; margin: 64px auto; padding: 32px; text-align: center;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 20px;
+      display: none; flex-direction: column; gap: 18px;
+    }
+    #onboarding h2 { font-size: 24px; letter-spacing: -0.02em; }
+    #onboarding p { color: var(--muted); font-size: 14px; }
+    .trust-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; text-align: left; }
+    @media (max-width: 650px) { .trust-grid { grid-template-columns: 1fr; } }
+    .trust-card {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px; font-size: 12px;
+    }
+    .trust-card strong { display: block; margin-bottom: 4px; color: var(--text); }
+    .trust-card span { color: var(--muted); }
+
+    /* Main Split Layout */
+    .layout { display: grid; grid-template-columns: 1fr 410px; min-height: calc(100vh - 60px); }
+    @media (max-width: 1150px) {
+      .layout { grid-template-columns: 1fr; }
+      .chat-panel { position: static !important; height: 600px !important; border-left: none !important; border-top: 1px solid var(--border); }
+    }
+    main { padding: 20px 22px 48px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+    .kpi {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 14px 16px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .kpi-head { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); font-weight: 600; text-transform: uppercase; }
+    .kpi-val { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+    .kpi-sub { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+    .badge { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; }
+    .badge.up { background: rgba(48, 209, 88, 0.16); color: var(--green); }
+    .badge.down { background: rgba(255, 55, 95, 0.16); color: var(--red); }
+
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0;
+    }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .card-title { font-size: 14px; font-weight: 700; }
+    .card-sub { font-size: 12px; color: var(--muted); }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    @media (max-width: 850px) { .grid-2 { grid-template-columns: 1fr; } }
+    .chart-box { position: relative; height: 245px; width: 100%; }
+    .chart-box.tall { height: 285px; }
+
+    select, input[type="text"] {
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+      padding: 6px 10px; border-radius: 8px; font-size: 12px; outline: none;
+    }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; }
+
+    .heatmap { display: flex; flex-wrap: wrap; gap: 3px; }
+    .hm-cell { width: 11px; height: 11px; border-radius: 2.5px; background: #1d2230; }
+    .hm-1 { background: #3b2638; } .hm-2 { background: #265c42; } .hm-3 { background: #30d158; }
+
+    /* Chat Sidebar */
+    .chat-panel {
+      position: sticky; top: 60px; height: calc(100vh - 60px);
+      background: var(--surface); border-left: 1px solid var(--border);
+      display: flex; flex-direction: column;
+    }
+    .chat-header {
+      padding: 12px 14px; border-bottom: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .chat-header-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .chat-header h2 { font-size: 14px; font-weight: 700; }
+    .model-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .model-bar select { flex: 1; min-width: 150px; }
+    .model-status { font-size: 11px; color: var(--muted); }
+    .chat-messages { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+    .msg { max-width: 96%; padding: 10px 12px; border-radius: 12px; font-size: 13px; line-height: 1.5; }
+    .msg.user { align-self: flex-end; background: var(--indigo); color: #fff; border-bottom-right-radius: 4px; }
+    .msg.bot { align-self: flex-start; background: var(--surface-2); border: 1px solid var(--border); border-bottom-left-radius: 4px; width: 100%; }
+    .msg table { margin-top: 8px; font-size: 11px; }
+    .msg th, .msg td { padding: 5px 6px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .chip {
+      background: var(--surface); border: 1px solid var(--border); color: var(--cyan);
+      padding: 4px 9px; border-radius: 99px; font-size: 11px; cursor: pointer;
+    }
+    .chip:hover { border-color: var(--cyan); background: rgba(100, 210, 255, 0.1); }
+    .chat-input-wrap { padding: 12px; border-top: 1px solid var(--border); display: flex; gap: 8px; }
+    .chat-input-wrap input { flex: 1; padding: 9px 12px; font-size: 13px; }
+
+    /* Dropzone & Progress */
+    .dropzone {
+      border: 2px dashed var(--border); border-radius: 14px; padding: 28px 20px;
+      text-align: center; cursor: pointer; color: var(--muted); font-size: 13px; transition: all 0.15s;
+    }
+    .dropzone:hover, .dropzone.drag { border-color: var(--indigo); color: var(--text); background: rgba(94,92,230,0.08); }
+    .progress-bar { height: 8px; background: var(--surface-2); border-radius: 99px; overflow: hidden; display: none; }
+    .progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--indigo), var(--green)); transition: width 0.2s; }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.75); backdrop-filter: blur(4px);
+      display: none; place-items: center; z-index: 100; padding: 16px;
+    }
+    .modal-backdrop.open { display: grid; }
+    .modal {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      width: 100%; max-width: 500px; padding: 20px; display: flex; flex-direction: column; gap: 14px;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="brand-dot">♥</div>
+    <div>
+      <h1>Private Health Dashboard <span class="privacy-pill">100% On-Device · Zero Server Storage</span></h1>
+      <div class="sub" id="dateRangeLabel">All data stays strictly in your browser</div>
+    </div>
+  </div>
+  <div class="controls">
+    <div class="pill-group" id="yearPills"></div>
+    <button class="btn" id="btnExportDaily" style="display:none">⬇ Daily CSV</button>
+    <button class="btn" id="btnExportWorkouts" style="display:none">⬇ Workouts CSV</button>
+    <button class="btn btn-primary" id="btnOpenImport">+ Add export.zip / .xml</button>
+    <button class="btn btn-danger" id="btnClearData" style="display:none" title="Delete all data from this browser">Clear Data</button>
+  </div>
+</header>
+
+<!-- Onboarding when browser has no data yet -->
+<section id="onboarding">
+  <h2>Your Apple Health, 100% Private.</h2>
+  <p>
+    Drop your Apple Health <code>export.zip</code> (straight from iPhone!) or <code>export.xml</code> below to get interactive charts, yearly breakdowns, Excel-ready CSVs, and an on-device <strong>Gemma 4</strong> AI chat — with <strong>zero data ever uploaded to any server</strong>.
+  </p>
+  <div class="dropzone" id="onboardDrop">
+    <strong style="font-size:15px;color:var(--text);">Click to choose <code>export.zip</code> or <code>export.xml</code></strong><br>
+    or drag &amp; drop it here (streams &amp; decompresses 100% locally in your browser)
+  </div>
+  <div class="progress-bar" id="onboardBar"><div class="progress-fill" id="onboardFill"></div></div>
+  <div id="onboardStatus" style="font-size:12px;color:var(--muted);"></div>
+  <div class="trust-grid">
+    <div class="trust-card"><strong>No Server Storage</strong><span>Parsed in a browser Web Worker and saved only in your browser's IndexedDB.</span></div>
+    <div class="trust-card"><strong>Gemma 4 On-Device AI</strong><span>Chat with Gemma 4 E2B directly on your GPU (WebGPU) or via local Ollama.</span></div>
+    <div class="trust-card"><strong>Yearly Merges</strong><span>Drop a new export.xml each year — new data merges cleanly without duplicates.</span></div>
+  </div>
+</section>
+
+<!-- Main Dashboard Layout -->
+<div class="layout" id="appLayout" style="display:none;">
+  <main>
+    <section class="kpi-grid" id="kpiGrid"></section>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">Metric Explorer</div>
+          <div class="card-sub">Switch any Apple Health metric and granularity</div>
+        </div>
+        <div class="controls">
+          <select id="metricSelect"></select>
+          <div class="pill-group" id="granPills">
+            <button class="pill" data-g="day">Day</button>
+            <button class="pill" data-g="week">Week</button>
+            <button class="pill active" data-g="month">Month</button>
+          </div>
+        </div>
+      </div>
+      <div class="chart-box tall"><canvas id="explorerChart"></canvas></div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <div class="card-head"><div><div class="card-title">Sleep Architecture</div><div class="card-sub" id="sleepSub"></div></div></div>
+        <div class="chart-box"><canvas id="sleepChart"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div><div class="card-title">Heart &amp; Recovery</div><div class="card-sub">Resting HR (bpm) vs. HRV (ms)</div></div></div>
+        <div class="chart-box"><canvas id="heartChart"></canvas></div>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <div class="card-head"><div><div class="card-title">Workouts Over Time</div><div class="card-sub" id="workoutSub"></div></div></div>
+        <div class="chart-box"><canvas id="workoutChart"></canvas></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div><div class="card-title">Day-of-Week Rhythm</div><div class="card-sub">Avg steps &amp; workouts by day of week</div></div></div>
+        <div class="chart-box"><canvas id="dowChart"></canvas></div>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <div class="card-head"><div><div class="card-title">Activity Rings Heatmap</div><div class="card-sub" id="ringsSub"></div></div></div>
+        <div class="heatmap" id="ringsHeatmap"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div><div class="card-title">Workout Days vs. Rest Days</div><div class="card-sub" id="corrSub"></div></div></div>
+        <div class="table-wrap" id="wvrTable"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><div class="card-title">Yearly Breakdown</div><div class="card-sub">Updates automatically whenever you add a new export.xml</div></div></div>
+      <div class="table-wrap" id="yearlyTable"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div><div class="card-title">Recent Workouts</div><div class="card-sub">Latest sessions with duration, calories &amp; heart rate</div></div></div>
+      <div class="table-wrap" style="max-height:260px;overflow-y:auto;" id="recentWorkoutsTable"></div>
+    </section>
+  </main>
+
+  <!-- On-Device AI Chat Sidebar -->
+  <aside class="chat-panel">
+    <div class="chat-header">
+      <div class="chat-header-top">
+        <h2>Private Health Chat</h2>
+        <span class="privacy-pill" id="chatPrivacyTag">On-Device</span>
+      </div>
+      <div class="model-bar">
+        <select id="chatEngine">
+          <option value="instant">Instant Analytics Engine (0 MB)</option>
+          <option value="webgpu">Gemma 4 E2B · Browser WebGPU</option>
+          <option value="ollama">Gemma 4 · Local Ollama</option>
+        </select>
+        <button class="btn" id="btnLoadGemma" style="display:none;padding:5px 9px;">Load Gemma 4</button>
+      </div>
+      <div id="ollamaBar" style="display:none;gap:6px;align-items:center;">
+        <input type="text" id="ollamaModel" value="gemma4" placeholder="gemma4" style="width:110px;" />
+        <input type="text" id="ollamaUrl" value="http://localhost:11434" style="flex:1;" />
+      </div>
+      <div class="progress-bar" id="gemmaBar"><div class="progress-fill" id="gemmaFill"></div></div>
+      <div class="model-status" id="modelStatus">Runs 100% locally. Switch to Gemma 4 for open-ended AI Q&amp;A.</div>
+    </div>
+
+    <div class="chat-messages" id="chatMessages">
+      <div class="msg bot">
+        Ask anything about your health data — zero bytes leave your computer!
+        <div class="chips">
+          <button class="chip" data-q="Give me a yearly breakdown">Yearly breakdown</button>
+          <button class="chip" data-q="Compare my last two years">Compare years</button>
+          <button class="chip" data-q="Workout days vs rest days">Workout vs rest days</button>
+          <button class="chip" data-q="What was my best month for workouts?">Best workout month</button>
+          <button class="chip" data-q="Show my top 10 highest step days">Top 10 step days</button>
+        </div>
+      </div>
+    </div>
+
+    <form class="chat-input-wrap" id="chatForm">
+      <input type="text" id="chatInput" placeholder="Ask about your trends, sleep, HRV, workouts..." autocomplete="off" />
+      <button class="btn btn-primary" type="submit">Send</button>
+    </form>
+  </aside>
+</div>
+
+<!-- Hidden File Input -->
+<input type="file" id="xmlFileInput" accept=".xml,.zip,application/zip,text/xml" style="display:none;" />
+
+<!-- Import Modal -->
+<div class="modal-backdrop" id="importModal">
+  <div class="modal">
+    <div class="card-head">
+      <div class="card-title">Add Apple Health export.zip or export.xml</div>
+      <button class="btn" id="btnCloseImport">✕</button>
+    </div>
+    <p style="font-size:12px;color:var(--muted);">
+      Drop Apple's <code>export.zip</code> directly (no need to unzip!) or <code>export.xml</code>. Decompressed &amp; parsed 100% locally in a Web Worker and merged into your browser's IndexedDB. Nothing is ever sent to any server.
+    </p>
+    <div class="dropzone" id="modalDrop">
+      <strong>Click to choose export.zip or export.xml</strong> or drag &amp; drop it here
+    </div>
+    <div class="progress-bar" id="modalBar"><div class="progress-fill" id="modalFill"></div></div>
+    <div id="modalStatus" style="font-size:12px;color:var(--muted);"></div>
+    <div id="importHistory" style="font-size:11px;color:var(--muted);border-top:1px solid var(--border);padding-top:10px;"></div>
+  </div>
+</div>
+
+<script type="module">
+  import {
+    METRIC_META, saveImportToIDB, loadAllFromIDB, clearAllIDB,
+    computeOverview, computeTimeseries, computeYearlyBreakdown,
+    computeSleep, computeWorkouts, computeRings, computeInsights,
+    downloadCSV, buildLLMSystemPrompt, answerInstantly,
+  } from "./db.js";
+
+  Chart.defaults.color = "#8b93a7";
+  Chart.defaults.borderColor = "rgba(255,255,255,0.06)";
+
+  let state = { daily: [], workouts: [], imports: [], year: "all", granularity: "month" };
+  let charts = {};
+  let gemmaWorker = null;
+  let gemmaReady = false;
+  let pendingGemma = new Map();
+
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n, d = 0) => (n == null ? "—" : Number(n).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d }));
+  const deltaBadge = (v, inv = false) => v == null ? "" : `<span class="badge ${(inv ? v < 0 : v > 0) ? "up" : "down"}">${v > 0 ? "+" : ""}${v}% YoY</span>`;
+  const destroyChart = (k) => { if (charts[k]) { charts[k].destroy(); delete charts[k]; } };
+
+  // --- Boot ---
+  async function boot() {
+    const loaded = await loadAllFromIDB();
+    state.daily = loaded.daily;
+    state.workouts = loaded.workouts;
+    state.imports = loaded.imports;
+
+    if (!state.daily.length) {
+      $("onboarding").style.display = "flex";
+      $("appLayout").style.display = "none";
+      $("btnExportDaily").style.display = "none";
+      $("btnExportWorkouts").style.display = "none";
+      $("btnClearData").style.display = "none";
+      $("dateRangeLabel").textContent = "No data yet · Everything stays strictly in your browser";
+      return;
+    }
+
+    $("onboarding").style.display = "none";
+    $("appLayout").style.display = "grid";
+    $("btnExportDaily").style.display = "inline-flex";
+    $("btnExportWorkouts").style.display = "inline-flex";
+    $("btnClearData").style.display = "inline-flex";
+
+    buildMetricSelect();
+    renderAll(true);
+  }
+
+  function buildMetricSelect() {
+    const sel = $("metricSelect");
+    const cur = sel.value || "steps";
+    sel.innerHTML = Object.entries(METRIC_META)
+      .map(([id, m]) => `<option value="${id}" ${id === cur ? "selected" : ""}>${m.label} (${m.unit})</option>`)
+      .join("");
+  }
+
+  function renderAll(rebuildYears = false) {
+    const ov = computeOverview(state.daily, state.year);
+    const k = ov.kpis, d = ov.deltas;
+
+    $("dateRangeLabel").textContent = `${k.date_min} → ${k.date_max} · ${fmt(k.days)} days (stored locally in IndexedDB)`;
+
+    if (rebuildYears) {
+      $("yearPills").innerHTML =
+        `<button class="pill ${state.year === "all" ? "active" : ""}" data-y="all">All Time</button>` +
+        ov.years.map((y) => `<button class="pill ${state.year == y ? "active" : ""}" data-y="${y}">${y}</button>`).join("");
+      $("yearPills").querySelectorAll(".pill").forEach((b) => {
+        b.onclick = () => {
+          state.year = b.dataset.y;
+          $("yearPills").querySelectorAll(".pill").forEach((x) => x.classList.toggle("active", x.dataset.y === state.year));
+          renderAll(false);
+        };
+      });
+    }
+
+    const movePct = k.move_tracked ? Math.round((k.move_closed / k.move_tracked) * 100) : null;
+    $("kpiGrid").innerHTML = `
+      <div class="kpi"><div class="kpi-head"><span>Avg Steps / Day</span><span style="color:var(--orange)">●</span></div><div class="kpi-val">${fmt(k.avg_steps)}</div><div class="kpi-sub">${deltaBadge(d.avg_steps)} <span>${fmt(k.total_steps)} total</span></div></div>
+      <div class="kpi"><div class="kpi-head"><span>Active Calories</span><span style="color:var(--red)">●</span></div><div class="kpi-val">${fmt(k.avg_active_cal)} <span style="font-size:13px;color:var(--muted)">kcal</span></div><div class="kpi-sub">${deltaBadge(d.avg_active_cal)} <span>${movePct != null ? movePct + "% Move ring" : ""}</span></div></div>
+      <div class="kpi"><div class="kpi-head"><span>Avg Sleep</span><span style="color:var(--indigo)">●</span></div><div class="kpi-val">${fmt(k.avg_sleep_hr, 2)} <span style="font-size:13px;color:var(--muted)">hrs</span></div><div class="kpi-sub">${deltaBadge(d.avg_sleep_hr)}</div></div>
+      <div class="kpi"><div class="kpi-head"><span>Resting HR</span><span style="color:var(--red)">●</span></div><div class="kpi-val">${fmt(k.avg_resting_hr, 1)} <span style="font-size:13px;color:var(--muted)">bpm</span></div><div class="kpi-sub">${deltaBadge(d.avg_resting_hr, true)}</div></div>
+      <div class="kpi"><div class="kpi-head"><span>Avg HRV</span><span style="color:var(--purple)">●</span></div><div class="kpi-val">${fmt(k.avg_hrv_ms, 1)} <span style="font-size:13px;color:var(--muted)">ms</span></div><div class="kpi-sub">${deltaBadge(d.avg_hrv_ms)}</div></div>
+      <div class="kpi"><div class="kpi-head"><span>Workouts</span><span style="color:var(--green)">●</span></div><div class="kpi-val">${fmt(k.total_workouts)}</div><div class="kpi-sub">${deltaBadge(d.total_workouts)} <span>${fmt(k.total_workout_hrs, 1)} hrs</span></div></div>
+    `;
+
+    $("importHistory").innerHTML = state.imports.length
+      ? "<strong>Local browser imports:</strong><br>" + state.imports.slice(0, 4).map((h) => `• ${h.imported_at} — ${h.source_file} (${h.date_min} → ${h.date_max}, ${fmt(h.total_records)} records)`).join("<br>")
+      : "";
+
+    renderExplorer();
+    renderSleep();
+    renderHeart();
+    renderWorkouts();
+    renderRings();
+    renderInsights();
+    renderYearlyTable();
+  }
+
+  function renderExplorer() {
+    const metric = $("metricSelect").value || "steps";
+    const ts = computeTimeseries(state.daily, metric, state.year, state.granularity);
+    destroyChart("explorer");
+    const c = ts.meta.color;
+    const datasets = [{
+      label: `${ts.meta.label} (${ts.meta.unit})`,
+      data: ts.values,
+      borderColor: c, backgroundColor: c + "33",
+      borderWidth: state.granularity === "day" ? 1.2 : 2.2,
+      pointRadius: state.granularity === "day" ? 0 : 3,
+      tension: 0.25, fill: state.granularity !== "day",
+    }];
+    if (ts.rolling7) {
+      datasets.push({ label: "7-Day Avg", data: ts.rolling7, borderColor: "#fff", borderWidth: 2, pointRadius: 0, tension: 0.3, fill: false });
+    }
+    charts.explorer = new Chart($("explorerChart"), {
+      type: state.granularity === "month" && ts.meta.sum ? "bar" : "line",
+      data: { labels: ts.labels, datasets },
+      options: { responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false }, scales: { x: { grid: { display: false } } } },
+    });
+  }
+
+  function renderSleep() {
+    const sl = computeSleep(state.daily, state.year);
+    const s = sl.summary;
+    $("sleepSub").textContent = s.nights ? `${fmt(s.avg_total_hr, 2)}h avg · Deep ${fmt(s.avg_deep_min)}m · REM ${fmt(s.avg_rem_min)}m · ${s.pct_7h_plus}% ≥7h` : "No sleep data";
+    destroyChart("sleep");
+    charts.sleep = new Chart($("sleepChart"), {
+      type: "bar",
+      data: {
+        labels: sl.series.map((r) => r.label),
+        datasets: [
+          { label: "Deep (h)", data: sl.series.map((r) => r.deep_hr), backgroundColor: "#4b48c8" },
+          { label: "Core (h)", data: sl.series.map((r) => r.core_hr), backgroundColor: "#7d7aff" },
+          { label: "REM (h)", data: sl.series.map((r) => r.rem_hr), backgroundColor: "#64d2ff" },
+        ],
+      },
+      options: { responsive: true, maintainAspectRatio: false, scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true } } },
+    });
+  }
+
+  function renderHeart() {
+    const rhr = computeTimeseries(state.daily, "resting_hr", state.year, "month");
+    const hrv = computeTimeseries(state.daily, "hrv_ms", state.year, "month");
+    destroyChart("heart");
+    charts.heart = new Chart($("heartChart"), {
+      type: "line",
+      data: {
+        labels: rhr.labels,
+        datasets: [
+          { label: "Resting HR (bpm)", data: rhr.values, borderColor: "#ff375f", yAxisID: "y", tension: 0.3 },
+          { label: "HRV (ms)", data: hrv.values, borderColor: "#bf5af2", yAxisID: "y1", tension: 0.3 },
+        ],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        scales: { x: { grid: { display: false } }, y: { position: "left" }, y1: { position: "right", grid: { drawOnChartArea: false } } },
+      },
+    });
+  }
+
+  function renderWorkouts() {
+    const wo = computeWorkouts(state.workouts, state.year);
+    $("workoutSub").textContent = wo.by_type.slice(0, 3).map((t) => `${t.workout_type}: ${t.count}`).join(" · ") || "No workouts";
+    destroyChart("workout");
+    charts.workout = new Chart($("workoutChart"), {
+      type: "bar",
+      data: { labels: wo.by_month.map((r) => r.month), datasets: [{ label: "Workouts", data: wo.by_month.map((r) => r.count), backgroundColor: "#30d158cc", borderRadius: 5 }] },
+      options: { responsive: true, maintainAspectRatio: false, scales: { x: { grid: { display: false } } } },
+    });
+    $("recentWorkoutsTable").innerHTML = wo.recent.length
+      ? `<table><thead><tr><th>Date</th><th>Type</th><th>Duration</th><th>Calories</th><th>Avg HR</th><th>Max HR</th></tr></thead><tbody>${wo.recent.map((w) => `<tr><td>${w.date}</td><td><strong>${w.workout_type}</strong></td><td>${fmt(w.duration_min, 1)} min</td><td>${fmt(w.active_energy_cal)} kcal</td><td>${w.hr_avg ? Math.round(w.hr_avg) + " bpm" : "—"}</td><td>${w.hr_max ? Math.round(w.hr_max) + " bpm" : "—"}</td></tr>`).join("")}</tbody></table>`
+      : '<p style="color:var(--muted);font-size:12px;">No workouts in this period.</p>';
+  }
+
+  function renderRings() {
+    const rg = computeRings(state.daily, state.year);
+    $("ringsSub").textContent = `${rg.all_three_closed} all-3-ring days / ${rg.total_tracked} tracked · Best streak: ${rg.best_streak}d`;
+    $("ringsHeatmap").innerHTML = rg.days.map((r) => {
+      const c = ((r.active_energy_cal || 0) >= (r.active_energy_goal || 1e9) ? 1 : 0) +
+        ((r.exercise_min || 0) >= (r.exercise_goal || 1e9) ? 1 : 0) +
+        ((r.stand_hours || 0) >= (r.stand_hours_goal || 1e9) ? 1 : 0);
+      return `<div class="hm-cell ${c ? "hm-" + c : ""}" title="${r.date}: ${c}/3 rings"></div>`;
+    }).join("");
+  }
+
+  function renderInsights() {
+    const ins = computeInsights(state.daily, state.year);
+    destroyChart("dow");
+    charts.dow = new Chart($("dowChart"), {
+      type: "bar",
+      data: {
+        labels: ins.by_dow.map((r) => r.day),
+        datasets: [
+          { label: "Avg Steps", data: ins.by_dow.map((r) => r.avg_steps), backgroundColor: "#ff9f0acc", yAxisID: "y", borderRadius: 5 },
+          { label: "Workouts", data: ins.by_dow.map((r) => r.workouts), type: "line", borderColor: "#30d158", yAxisID: "y1", tension: 0.3 },
+        ],
+      },
+      options: { responsive: true, maintainAspectRatio: false, scales: { x: { grid: { display: false } }, y: { position: "left" }, y1: { position: "right", grid: { drawOnChartArea: false } } } },
+    });
+    $("corrSub").textContent = `Sleep↔HRV r=${ins.correlations.sleep_vs_hrv ?? "—"} · Steps↔RestingHR r=${ins.correlations.steps_vs_rhr ?? "—"}`;
+    $("wvrTable").innerHTML = `<table><thead><tr><th>Type</th><th>Days</th><th>Steps</th><th>Active Cal</th><th>Sleep</th><th>HRV</th><th>RHR</th></tr></thead><tbody>${ins.workout_vs_rest.map((r) => `<tr><td><strong>${r.kind}</strong></td><td>${r.days}</td><td>${fmt(r.avg_steps)}</td><td>${fmt(r.avg_cal)}</td><td>${fmt(r.avg_sleep_hr, 2)}h</td><td>${fmt(r.avg_hrv, 1)}</td><td>${fmt(r.avg_rhr, 1)}</td></tr>`).join("")}</tbody></table>`;
+  }
+
+  function renderYearlyTable() {
+    const rows = computeYearlyBreakdown(state.daily);
+    $("yearlyTable").innerHTML = `<table><thead><tr><th>Year</th><th>Days</th><th>Steps</th><th>Miles</th><th>Active Cal</th><th>Sleep</th><th>Deep/REM</th><th>RHR</th><th>HRV</th><th>VO2</th><th>Workouts</th><th>Move %</th></tr></thead><tbody>${rows.map((r) => `<tr><td><strong>${r.year}</strong></td><td>${r.days}</td><td>${fmt(r.avg_steps)}</td><td>${fmt(r.total_distance_mi, 1)}</td><td>${fmt(r.avg_active_cal)}</td><td>${fmt(r.avg_sleep_hr, 2)}h</td><td>${fmt(r.avg_deep_min)}m/${fmt(r.avg_rem_min)}m</td><td>${fmt(r.avg_resting_hr, 1)}</td><td>${fmt(r.avg_hrv_ms, 1)}</td><td>${r.avg_vo2_max ?? "—"}</td><td><strong>${r.total_workouts}</strong> (${r.total_workout_hrs}h)</td><td>${r.move_ring_pct != null ? r.move_ring_pct + "%" : "—"}</td></tr>`).join("")}</tbody></table>`;
+  }
+
+  // --- Streaming Browser XML Import ---
+  function handleXmlFile(file, barId, fillId, statusId) {
+    if (!file) return;
+    $(barId).style.display = "block";
+    $(fillId).style.width = "3%";
+    $(statusId).textContent = `Starting local streaming parse of ${file.name} (${(file.size / 1e6).toFixed(1)} MB)...`;
+
+    const worker = new Worker("./parser.worker.js");
+    worker.onmessage = async (e) => {
+      const msg = e.data;
+      if (msg.type === "progress") {
+        $(fillId).style.width = msg.pct + "%";
+        $(statusId).textContent = msg.message;
+      } else if (msg.type === "error") {
+        $(statusId).textContent = "Error: " + msg.message;
+        worker.terminate();
+      } else if (msg.type === "done") {
+        $(fillId).style.width = "98%";
+        $(statusId).textContent = "Saving merged summaries to browser IndexedDB...";
+        await saveImportToIDB(msg.dailyRows, msg.workouts, msg.meta);
+        worker.terminate();
+        $(fillId).style.width = "100%";
+        $(statusId).textContent = `Done in ${msg.meta.parse_seconds}s! Loaded ${fmt(msg.meta.total_days)} days & ${fmt(msg.meta.total_workouts)} workouts.`;
+        $("importModal").classList.remove("open");
+        await boot();
+      }
+    };
+    worker.onerror = (err) => {
+      $(statusId).textContent = "Parse error: " + err.message;
+      worker.terminate();
+    };
+    worker.postMessage({ file });
+  }
+
+  function wireDropzone(elId, barId, fillId, statusId) {
+    const el = $(elId);
+    el.onclick = () => {
+      $("xmlFileInput").onchange = (e) => handleXmlFile(e.target.files[0], barId, fillId, statusId);
+      $("xmlFileInput").click();
+    };
+    el.ondragover = (e) => { e.preventDefault(); el.classList.add("drag"); };
+    el.ondragleave = () => el.classList.remove("drag");
+    el.ondrop = (e) => {
+      e.preventDefault(); el.classList.remove("drag");
+      if (e.dataTransfer.files[0]) handleXmlFile(e.dataTransfer.files[0], barId, fillId, statusId);
+    };
+  }
+  wireDropzone("onboardDrop", "onboardBar", "onboardFill", "onboardStatus");
+  wireDropzone("modalDrop", "modalBar", "modalFill", "modalStatus");
+
+  // --- Gemma 4 WebGPU Worker ---
+  function initGemmaWorker() {
+    if (gemmaWorker) return gemmaWorker;
+    gemmaWorker = new Worker("./gemma.worker.js", { type: "module" });
+    gemmaWorker.onmessage = (e) => {
+      const msg = e.data;
+      if (msg.type === "status") {
+        $("gemmaBar").style.display = msg.state === "loading" ? "block" : "none";
+        $("gemmaFill").style.width = (msg.progress || 0) + "%";
+        $("modelStatus").textContent = msg.message;
+        if (msg.state === "ready") {
+          gemmaReady = true;
+          $("btnLoadGemma").textContent = "Gemma 4 Ready ✓";
+          $("chatPrivacyTag").textContent = "Gemma 4 WebGPU";
+        }
+      } else if (msg.type === "token") {
+        const p = pendingGemma.get(msg.reqId);
+        if (p) p.onToken(msg.fullText);
+      } else if (msg.type === "error") {
+        $(statusId).textContent = "Error: " + msg.message;
+        worker.terminate();
+      } else if (msg.type === "done") {
+        const p = pendingGemma.get(msg.reqId);
+        if (p) { p.resolve(msg.fullText); pendingGemma.delete(msg.reqId); }
+      } else if (msg.type === "error") {
+        $("modelStatus").textContent = "WebGPU Error: " + msg.message;
+        const p = pendingGemma.get(msg.reqId);
+        if (p) { p.reject(new Error(msg.message)); pendingGemma.delete(msg.reqId); }
+      }
+    };
+    return gemmaWorker;
+  }
+
+  $("chatEngine").onchange = () => {
+    const mode = $("chatEngine").value;
+    $("btnLoadGemma").style.display = mode === "webgpu" ? "inline-flex" : "none";
+    $("ollamaBar").style.display = mode === "ollama" ? "flex" : "none";
+    if (mode === "webgpu") {
+      $("modelStatus").textContent = gemmaReady
+        ? "Gemma 4 E2B ready on WebGPU (100% on-device)."
+        : 'Click "Load Gemma 4" to cache onnx-community/gemma-4-E2B-it-ONNX (~2.5 GB, cached once in browser).';
+    } else if (mode === "ollama") {
+      $("modelStatus").textContent = "Connects directly to local Ollama (run: OLLAMA_ORIGINS=* ollama serve & ollama run gemma4).";
+    } else {
+      $("modelStatus").textContent = "Instant local analytics engine (0 MB download).";
+    }
+  };
+
+  $("btnLoadGemma").onclick = () => {
+    const w = initGemmaWorker();
+    w.postMessage({ type: "load" });
+  };
+
+  // --- Chat ---
+  const renderMd = (t) => t
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*(.+?)\*/g, "<em>$1</em>")
+    .replace(/`(.+?)`/g, '<code style="background:#0a0c10;padding:1px 5px;border-radius:4px;">$1</code>')
+    .replace(/\n/g, "<br>");
+
+  function appendMsg(role, html) {
+    const div = document.createElement("div");
+    div.className = `msg ${role}`;
+    div.innerHTML = html;
+    $("chatMessages").appendChild(div);
+    $("chatMessages").scrollTop = $("chatMessages").scrollHeight;
+    return div;
+  }
+
+  async function askQuestion(q) {
+    if (!q.trim()) return;
+    appendMsg("user", q.replace(/</g, "&lt;"));
+    const mode = $("chatEngine").value;
+
+    if (mode === "instant") {
+      const res = answerInstantly(q, state.daily, state.workouts, state.year);
+      let html = renderMd(res.answer);
+      if (res.table) {
+        html += `<div class="table-wrap"><table><thead><tr>${res.table.headers.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${res.table.rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+      }
+      if (res.suggestions?.length) {
+        html += `<div class="chips">${res.suggestions.map((s) => `<button class="chip" data-q="${s.replace(/"/g, "&quot;")}">${s}</button>`).join("")}</div>`;
+      }
+      const el = appendMsg("bot", html);
+      el.querySelectorAll(".chip").forEach((c) => (c.onclick = () => askQuestion(c.dataset.q)));
+      return;
+    }
+
+    const systemPrompt = buildLLMSystemPrompt(state.daily, state.workouts, state.year);
+
+    if (mode === "webgpu") {
+      const botEl = appendMsg("bot", "<em>Gemma 4 is thinking on your GPU...</em>");
+      try {
+        const w = initGemmaWorker();
+        const reqId = String(Date.now());
+        await new Promise((resolve, reject) => {
+          pendingGemma.set(reqId, {
+            onToken: (full) => { botEl.innerHTML = renderMd(full); $("chatMessages").scrollTop = $("chatMessages").scrollHeight; },
+            resolve, reject,
+          });
+          w.postMessage({ type: "generate", reqId, systemPrompt, question: q });
+        });
+      } catch (err) {
+        botEl.innerHTML = `<span style="color:var(--red)">WebGPU Gemma 4 error: ${err.message}</span><br><span style="color:var(--muted);font-size:12px;">Tip: Switch to Local Ollama (gemma4) or Instant Engine.</span>`;
+      }
+      return;
+    }
+
+    if (mode === "ollama") {
+      const botEl = appendMsg("bot", "<em>Querying local Ollama...</em>");
+      try {
+        const url = $("ollamaUrl").value.replace(/\/$/, "") + "/api/chat";
+        const model = $("ollamaModel").value.trim() || "gemma4";
+        const resp = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model,
+            stream: true,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: q },
+            ],
+          }),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const reader = resp.body.getReader();
+        const dec = new TextDecoder();
+        let full = "";
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          for (const line of dec.decode(value, { stream: true }).split("\n")) {
+            if (!line.trim()) continue;
+            try {
+              const obj = JSON.parse(line);
+              if (obj.message?.content) {
+                full += obj.message.content;
+                botEl.innerHTML = renderMd(full);
+                $("chatMessages").scrollTop = $("chatMessages").scrollHeight;
+              }
+            } catch {}
+          }
+        }
+      } catch (err) {
+        botEl.innerHTML = `<span style="color:var(--red)">Could not reach local Ollama (${err.message}).</span><br><span style="font-size:12px;color:var(--muted)">Make sure Ollama is running locally with CORS enabled:<br><code>OLLAMA_ORIGINS="*" ollama serve</code> and <code>ollama pull gemma4</code></span>`;
+      }
+    }
+  }
+
+  // --- Wire UI Events ---
+  $("chatForm").onsubmit = (e) => {
+    e.preventDefault();
+    const q = $("chatInput").value.trim();
+    $("chatInput").value = "";
+    askQuestion(q);
+  };
+  document.querySelectorAll(".chip").forEach((c) => (c.onclick = () => askQuestion(c.dataset.q)));
+  $("metricSelect").onchange = renderExplorer;
+  $("granPills").querySelectorAll(".pill").forEach((b) => {
+    b.onclick = () => {
+      state.granularity = b.dataset.g;
+      $("granPills").querySelectorAll(".pill").forEach((x) => x.classList.toggle("active", x.dataset.g === state.granularity));
+      renderExplorer();
+    };
+  });
+  $("btnOpenImport").onclick = () => $("importModal").classList.add("open");
+  $("btnCloseImport").onclick = () => $("importModal").classList.remove("open");
+  $("btnExportDaily").onclick = () => downloadCSV(state.daily, "health_daily_summary.csv");
+  $("btnExportWorkouts").onclick = () => downloadCSV(state.workouts, "health_workouts.csv");
+  $("btnClearData").onclick = async () => {
+    if (confirm("Delete all imported Apple Health data from this browser's IndexedDB?")) {
+      await clearAllIDB();
+      state.year = "all";
+      await boot();
+    }
+  };
+
+  boot();
+</script>
+</body>
+</html>
