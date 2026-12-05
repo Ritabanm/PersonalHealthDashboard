@@ -23,10 +23,10 @@ A privacy-first personal Apple Health dashboard where **zero data is ever upload
 
 ## Quick Start (Zero-Server Static Web App)
 
-Serve the `web/` folder locally (or deploy it to GitHub Pages / Vercel / Netlify):
+Serve the repo locally (or use the live GitHub Pages site at **https://ritabanm.github.io/PersonalHealthDashboard/**):
 
 ```bash
-python3 -m http.server 8766 --bind 127.0.0.1 --directory web
+python3 -m http.server 8766 --bind 127.0.0.1
 ```
 
 Then open **http://127.0.0.1:8766** and drag & drop your Apple Health `export.zip` or `export.xml`.
@@ -54,10 +54,10 @@ python3 convert_export.py export.xml
 
 ## Project Structure
 
-- `web/index.html` — Zero-server static dashboard UI
-- `web/parser.worker.js` — Streaming `export.zip` / `export.xml` Web Worker
-- `web/gemma.worker.js` — On-device Gemma 4 E2B WebGPU Web Worker
-- `web/db.js` — Browser `IndexedDB` persistence, analytics, CSV export, and instant Q&A engine
+- `index.html` — Zero-server static dashboard UI
+- `parser.worker.js` — Streaming `export.zip` / `export.xml` Web Worker
+- `gemma.worker.js` — On-device Gemma 4 E2B WebGPU Web Worker
+- `db.js` — Browser `IndexedDB` persistence, analytics, CSV export, and instant Q&A engine
 - `convert_export.py` — Optional fast Python streaming XML → `<100 MB` CSV & SQLite converter
 - `dashboard.py` & `static/index.html` — Optional local FastAPI server version
 - `.github/workflows/pages.yml` — Automatic GitHub Pages deployment for `web/`
