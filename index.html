@@ -608,12 +608,27 @@
   function initGemmaWorker() {
     if (gemmaWorker) return gemmaWorker;
     gemmaWorker = new Worker("./gemma.worker.js", { type: "module" });
+    gemmaWorker.onerror = (err) => {
+      const msg = err?.message || "Failed to initialize Gemma 4 Web Worker.";
+      $("modelStatus").textContent = "WebGPU Worker Error: " + msg;
+      $("gemmaBar").style.display = "none";
+      for (const [id, p] of pendingGemma.entries()) {
+        p.reject(new Error(msg));
+        pendingGemma.delete(id);
+      }
+      gemmaWorker.terminate();
+      gemmaWorker = null;
+      gemmaReady = false;
+    };
     gemmaWorker.onmessage = (e) => {
       const msg = e.data;
       if (msg.type === "status") {
         $("gemmaBar").style.display = msg.state === "loading" ? "block" : "none";
         $("gemmaFill").style.width = (msg.progress || 0) + "%";
         $("modelStatus").textContent = msg.message;
+        for (const p of pendingGemma.values()) {
+          if (p.onStatus) p.onStatus(msg.message);
+        }
         if (msg.state === "ready") {
           gemmaReady = true;
           $("btnLoadGemma").textContent = "Gemma 4 Ready ✓";
@@ -622,16 +637,21 @@
       } else if (msg.type === "token") {
         const p = pendingGemma.get(msg.reqId);
         if (p) p.onToken(msg.fullText);
-      } else if (msg.type === "error") {
-        $(statusId).textContent = "Error: " + msg.message;
-        worker.terminate();
       } else if (msg.type === "done") {
         const p = pendingGemma.get(msg.reqId);
         if (p) { p.resolve(msg.fullText); pendingGemma.delete(msg.reqId); }
       } else if (msg.type === "error") {
         $("modelStatus").textContent = "WebGPU Error: " + msg.message;
-        const p = pendingGemma.get(msg.reqId);
-        if (p) { p.reject(new Error(msg.message)); pendingGemma.delete(msg.reqId); }
+        $("gemmaBar").style.display = "none";
+        if (msg.reqId && pendingGemma.has(msg.reqId)) {
+          pendingGemma.get(msg.reqId).reject(new Error(msg.message));
+          pendingGemma.delete(msg.reqId);
+        } else {
+          for (const [id, p] of pendingGemma.entries()) {
+            p.reject(new Error(msg.message));
+            pendingGemma.delete(id);
+          }
+        }
       }
     };
     return gemmaWorker;
@@ -696,19 +716,20 @@
     const systemPrompt = buildLLMSystemPrompt(state.daily, state.workouts, state.year);
 
     if (mode === "webgpu") {
-      const botEl = appendMsg("bot", "<em>Gemma 4 is thinking on your GPU...</em>");
+      const botEl = appendMsg("bot", gemmaReady ? "<em>Gemma 4 is generating on your GPU...</em>" : "<em>Loading Gemma 4 E2B on WebGPU (first load caches weights in your browser)...</em>");
       try {
         const w = initGemmaWorker();
         const reqId = String(Date.now());
         await new Promise((resolve, reject) => {
           pendingGemma.set(reqId, {
+            onStatus: (m) => { botEl.innerHTML = `<em style="color:var(--muted)">${m}</em>`; },
             onToken: (full) => { botEl.innerHTML = renderMd(full); $("chatMessages").scrollTop = $("chatMessages").scrollHeight; },
             resolve, reject,
           });
           w.postMessage({ type: "generate", reqId, systemPrompt, question: q });
         });
       } catch (err) {
-        botEl.innerHTML = `<span style="color:var(--red)">WebGPU Gemma 4 error: ${err.message}</span><br><span style="color:var(--muted);font-size:12px;">Tip: Switch to Local Ollama (gemma4) or Instant Engine.</span>`;
+        botEl.innerHTML = `<span style="color:var(--red)">WebGPU Gemma 4 error: ${err.message}</span><br><span style="color:var(--muted);font-size:12px;">Tip: Switch to Instant Analytics Engine or Local Ollama (gemma4).</span>`;
       }
       return;
     }
