@@ -1,22 +1,43 @@
 /**
- * Gemma 4 On-Device WebGPU Worker
- * -------------------------------
- * Runs onnx-community/gemma-4-E2B-it-ONNX (4-bit quantized) 100% locally
- * in the user's browser via WebGPU using @huggingface/transformers v4.
- * Model weights are cached locally in the browser; zero health data ever leaves the device.
+ * On-Device Gemma WebGPU Worker (Gemma 3 270M / Gemma 3 1B / Gemma 4 E2B)
+ * -----------------------------------------------------------------------
+ * Runs 100% locally in the user's browser via WebGPU using @huggingface/transformers v4.
+ * Model weights are cached once in browser storage; zero health data ever leaves the device.
  */
 
 const CDN_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4/dist/transformers.min.js";
-const DEFAULT_MODEL = "onnx-community/gemma-4-E2B-it-ONNX";
+
+const MODELS = {
+  "gemma3-270m": {
+    id: "onnx-community/gemma-3-270m-it-ONNX",
+    label: "Gemma 3 270M",
+    kind: "causal",
+    dtype: "q4f16",
+  },
+  "gemma3-1b": {
+    id: "onnx-community/gemma-3-1b-it-ONNX",
+    label: "Gemma 3 1B",
+    kind: "causal",
+    dtype: "q4f16",
+  },
+  "gemma4-e2b": {
+    id: "onnx-community/gemma-4-E2B-it-ONNX",
+    label: "Gemma 4 E2B",
+    kind: "gemma4",
+    dtype: "q4f16",
+  },
+};
 
 let transformersLib = null;
-let processor = null;
-let model = null;
-let loadedModelId = null;
+let loadedKey = null;
+let generator = null;  // for Gemma 3 pipeline
+let processor = null;  // for Gemma 4
+let model = null;      // for Gemma 4
 let loadingPromise = null;
 
-async function ensureLoaded(modelId = DEFAULT_MODEL) {
-  if (model && processor && loadedModelId === modelId) return;
+async function ensureLoaded(modelKey = "gemma3-1b") {
+  const spec = MODELS[modelKey] || MODELS["gemma3-1b"];
+  if (loadedKey === modelKey && (generator || model)) return spec;
   if (loadingPromise) return loadingPromise;
 
   loadingPromise = (async () => {
@@ -25,6 +46,12 @@ async function ensureLoaded(modelId = DEFAULT_MODEL) {
         "WebGPU is not available in this browser. Use desktop Chrome/Edge 113+ with hardware acceleration enabled, or switch to Local Ollama / Instant Analytics Engine."
       );
     }
+
+    // Clear previous model references when switching
+    generator = null;
+    processor = null;
+    model = null;
+    loadedKey = null;
 
     self.postMessage({
       type: "status",
@@ -36,118 +63,132 @@ async function ensureLoaded(modelId = DEFAULT_MODEL) {
     if (!transformersLib) {
       transformersLib = await import(CDN_URL);
     }
-    const { AutoProcessor, Gemma4ForConditionalGeneration } = transformersLib;
-    if (!Gemma4ForConditionalGeneration) {
-      throw new Error("Loaded Transformers.js version does not include Gemma4ForConditionalGeneration.");
-    }
+
+    const fileProgress = new Map();
+    const progress_callback = (info) => {
+      if (info.status === "progress_total" && typeof info.progress === "number") {
+        const pct = Math.max(5, Math.min(99, Math.round(info.progress)));
+        self.postMessage({
+          type: "status",
+          state: "loading",
+          progress: pct,
+          message: `Caching ${spec.label} (${pct}%) — one-time download...`,
+        });
+      } else if (info.status === "progress" && info.file) {
+        const loaded = info.loaded || 0;
+        const total = info.total || 0;
+        if (total > 0) {
+          fileProgress.set(info.file, { loaded, total });
+          let sumL = 0, sumT = 0;
+          for (const v of fileProgress.values()) { sumL += v.loaded; sumT += v.total; }
+          const pct = Math.max(5, Math.min(99, Math.round((sumL / sumT) * 100)));
+          const fname = info.file.split("/").pop();
+          self.postMessage({
+            type: "status",
+            state: "loading",
+            progress: pct,
+            message: `Caching ${spec.label}: ${fname} (${pct}% · ${(sumL / 1e6).toFixed(0)} / ${(sumT / 1e6).toFixed(0)} MB)...`,
+          });
+        }
+      }
+    };
 
     self.postMessage({
       type: "status",
       state: "loading",
       progress: 5,
-      message: `Loading processor for ${modelId}...`,
+      message: `Loading ${spec.label} (${spec.id}) on WebGPU...`,
     });
 
-    processor = await AutoProcessor.from_pretrained(modelId);
+    if (spec.kind === "gemma4") {
+      const { AutoProcessor, Gemma4ForConditionalGeneration } = transformersLib;
+      processor = await AutoProcessor.from_pretrained(spec.id);
+      model = await Gemma4ForConditionalGeneration.from_pretrained(spec.id, {
+        dtype: spec.dtype,
+        device: "webgpu",
+        progress_callback,
+      });
+    } else {
+      const { pipeline } = transformersLib;
+      generator = await pipeline("text-generation", spec.id, {
+        dtype: spec.dtype,
+        device: "webgpu",
+        progress_callback,
+      });
+    }
 
-    self.postMessage({
-      type: "status",
-      state: "loading",
-      progress: 8,
-      message: `Downloading & caching ${modelId} (q4f16) to browser storage...`,
-    });
-
-    const fileProgress = new Map();
-    model = await Gemma4ForConditionalGeneration.from_pretrained(modelId, {
-      dtype: "q4f16",
-      device: "webgpu",
-      progress_callback: (info) => {
-        if (info.status === "progress_total" && typeof info.progress === "number") {
-          const pct = Math.max(8, Math.min(99, Math.round(info.progress)));
-          self.postMessage({
-            type: "status",
-            state: "loading",
-            progress: pct,
-            message: `Downloading Gemma 4 weights (${pct}%) — cached once in browser...`,
-          });
-        } else if (info.status === "progress" && info.file) {
-          const loaded = info.loaded || 0;
-          const total = info.total || 0;
-          if (total > 0) {
-            fileProgress.set(info.file, { loaded, total });
-            let sumL = 0, sumT = 0;
-            for (const v of fileProgress.values()) { sumL += v.loaded; sumT += v.total; }
-            const pct = Math.max(8, Math.min(99, Math.round((sumL / sumT) * 100)));
-            const fname = info.file.split("/").pop();
-            self.postMessage({
-              type: "status",
-              state: "loading",
-              progress: pct,
-              message: `Caching ${fname} (${pct}% · ${(sumL / 1e6).toFixed(0)} / ${(sumT / 1e6).toFixed(0)} MB)...`,
-            });
-          }
-        }
-      },
-    });
-
-    loadedModelId = modelId;
+    loadedKey = modelKey;
     self.postMessage({
       type: "status",
       state: "ready",
+      modelKey,
       progress: 100,
-      message: "Gemma 4 E2B ready on WebGPU (100% on-device)",
+      message: `${spec.label} ready on WebGPU (100% on-device)`,
     });
+    return spec;
   })();
 
   try {
-    await loadingPromise;
+    return await loadingPromise;
   } finally {
     loadingPromise = null;
   }
 }
 
 self.onmessage = async (e) => {
-  const { type, modelId, systemPrompt, question, reqId } = e.data;
+  const { type, modelKey, systemPrompt, question, reqId } = e.data;
 
   try {
     if (type === "load") {
-      await ensureLoaded(modelId || DEFAULT_MODEL);
+      await ensureLoaded(modelKey || "gemma3-1b");
       return;
     }
 
     if (type === "generate") {
-      await ensureLoaded(modelId || DEFAULT_MODEL);
+      const spec = await ensureLoaded(modelKey || "gemma3-1b");
       const { TextStreamer } = transformersLib;
 
-      // Embed system context inside the user turn for universal Gemma chat-template compatibility
-      const messages = [
-        {
-          role: "user",
-          content: [{ type: "text", text: `${systemPrompt}\n\nUser question: ${question}` }],
-        },
-      ];
-      const prompt = processor.apply_chat_template(messages, {
-        enable_thinking: false,
-        add_generation_prompt: true,
-      });
-      const inputs = await processor(prompt);
-
       let fullText = "";
-      const streamer = new TextStreamer(processor.tokenizer, {
-        skip_prompt: true,
-        skip_special_tokens: true,
-        callback_function: (chunk) => {
-          fullText += chunk;
-          self.postMessage({ type: "token", reqId, chunk, fullText });
-        },
-      });
-
-      await model.generate({
-        ...inputs,
-        max_new_tokens: 512,
-        do_sample: false,
-        streamer,
-      });
+      if (spec.kind === "gemma4") {
+        const messages = [
+          { role: "user", content: [{ type: "text", text: `${systemPrompt}\n\nUser question: ${question}` }] },
+        ];
+        const prompt = processor.apply_chat_template(messages, {
+          enable_thinking: false,
+          add_generation_prompt: true,
+        });
+        const inputs = await processor(prompt);
+        const streamer = new TextStreamer(processor.tokenizer, {
+          skip_prompt: true,
+          skip_special_tokens: true,
+          callback_function: (chunk) => {
+            fullText += chunk;
+            self.postMessage({ type: "token", reqId, chunk, fullText });
+          },
+        });
+        await model.generate({ ...inputs, max_new_tokens: 512, do_sample: false, streamer });
+      } else {
+        const messages = [
+          { role: "user", content: `${systemPrompt}\n\nUser question: ${question}` },
+        ];
+        const streamer = new TextStreamer(generator.tokenizer, {
+          skip_prompt: true,
+          skip_special_tokens: true,
+          callback_function: (chunk) => {
+            fullText += chunk;
+            self.postMessage({ type: "token", reqId, chunk, fullText });
+          },
+        });
+        const out = await generator(messages, {
+          max_new_tokens: 512,
+          do_sample: false,
+          streamer,
+        });
+        if (!fullText && out?.[0]?.generated_text) {
+          const gen = out[0].generated_text;
+          fullText = Array.isArray(gen) ? (gen.at(-1)?.content || "") : String(gen);
+        }
+      }
 
       self.postMessage({ type: "done", reqId, fullText: fullText.trim() || "(No output generated)" });
     }

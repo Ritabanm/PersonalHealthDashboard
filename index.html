@@ -290,10 +290,12 @@
       <div class="model-bar">
         <select id="chatEngine">
           <option value="instant">Instant Analytics Engine (0 MB)</option>
-          <option value="webgpu">Gemma 4 E2B · Browser WebGPU</option>
+          <option value="gemma3-270m">Gemma 3 270M · Ultra-Light (~200 MB)</option>
+          <option value="gemma3-1b">Gemma 3 1B · Fast WebGPU (~700 MB)</option>
+          <option value="gemma4-e2b">Gemma 4 E2B · Best Quality (~3.4 GB)</option>
           <option value="ollama">Gemma 4 · Local Ollama</option>
         </select>
-        <button class="btn" id="btnLoadGemma" style="display:none;padding:5px 9px;">Load Gemma 4</button>
+        <button class="btn" id="btnLoadGemma" style="display:none;padding:5px 9px;">Load Model</button>
       </div>
       <div id="ollamaBar" style="display:none;gap:6px;align-items:center;">
         <input type="text" id="ollamaModel" value="gemma4" placeholder="gemma4" style="width:110px;" />
@@ -630,9 +632,9 @@
           if (p.onStatus) p.onStatus(msg.message);
         }
         if (msg.state === "ready") {
-          gemmaReady = true;
-          $("btnLoadGemma").textContent = "Gemma 4 Ready ✓";
-          $("chatPrivacyTag").textContent = "Gemma 4 WebGPU";
+          gemmaReady = msg.modelKey || true;
+          $("btnLoadGemma").textContent = "Ready ✓";
+          $("chatPrivacyTag").textContent = "On-Device GPU";
         }
       } else if (msg.type === "token") {
         const p = pendingGemma.get(msg.reqId);
@@ -657,14 +659,23 @@
     return gemmaWorker;
   }
 
+  const WEBGPU_MODES = {
+    "gemma3-270m": { name: "Gemma 3 270M", size: "~200 MB" },
+    "gemma3-1b": { name: "Gemma 3 1B", size: "~700 MB" },
+    "gemma4-e2b": { name: "Gemma 4 E2B", size: "~3.4 GB" },
+  };
+
   $("chatEngine").onchange = () => {
     const mode = $("chatEngine").value;
-    $("btnLoadGemma").style.display = mode === "webgpu" ? "inline-flex" : "none";
+    const gpuSpec = WEBGPU_MODES[mode];
+    $("btnLoadGemma").style.display = gpuSpec ? "inline-flex" : "none";
     $("ollamaBar").style.display = mode === "ollama" ? "flex" : "none";
-    if (mode === "webgpu") {
-      $("modelStatus").textContent = gemmaReady
-        ? "Gemma 4 E2B ready on WebGPU (100% on-device)."
-        : 'Click "Load Gemma 4" to cache onnx-community/gemma-4-E2B-it-ONNX (~2.5 GB, cached once in browser).';
+    if (gpuSpec) {
+      const isLoaded = gemmaReady === mode;
+      $("btnLoadGemma").textContent = isLoaded ? "Ready ✓" : `Load (${gpuSpec.size})`;
+      $("modelStatus").textContent = isLoaded
+        ? `${gpuSpec.name} ready on WebGPU (100% on-device).`
+        : `Click "Load" or ask a question to cache ${gpuSpec.name} (${gpuSpec.size}, one-time download in browser).`;
     } else if (mode === "ollama") {
       $("modelStatus").textContent = "Connects directly to local Ollama (run: OLLAMA_ORIGINS=* ollama serve & ollama run gemma4).";
     } else {
@@ -673,8 +684,9 @@
   };
 
   $("btnLoadGemma").onclick = () => {
+    const mode = $("chatEngine").value;
     const w = initGemmaWorker();
-    w.postMessage({ type: "load" });
+    w.postMessage({ type: "load", modelKey: mode });
   };
 
   // --- Chat ---
@@ -715,8 +727,9 @@
 
     const systemPrompt = buildLLMSystemPrompt(state.daily, state.workouts, state.year);
 
-    if (mode === "webgpu") {
-      const botEl = appendMsg("bot", gemmaReady ? "<em>Gemma 4 is generating on your GPU...</em>" : "<em>Loading Gemma 4 E2B on WebGPU (first load caches weights in your browser)...</em>");
+    if (WEBGPU_MODES[mode]) {
+      const spec = WEBGPU_MODES[mode];
+      const botEl = appendMsg("bot", gemmaReady === mode ? `<em>${spec.name} is generating on your GPU...</em>` : `<em>Loading ${spec.name} (${spec.size}, cached once in browser)...</em>`);
       try {
         const w = initGemmaWorker();
         const reqId = String(Date.now());
@@ -726,10 +739,10 @@
             onToken: (full) => { botEl.innerHTML = renderMd(full); $("chatMessages").scrollTop = $("chatMessages").scrollHeight; },
             resolve, reject,
           });
-          w.postMessage({ type: "generate", reqId, systemPrompt, question: q });
+          w.postMessage({ type: "generate", modelKey: mode, reqId, systemPrompt, question: q });
         });
       } catch (err) {
-        botEl.innerHTML = `<span style="color:var(--red)">WebGPU Gemma 4 error: ${err.message}</span><br><span style="color:var(--muted);font-size:12px;">Tip: Switch to Instant Analytics Engine or Local Ollama (gemma4).</span>`;
+        botEl.innerHTML = `<span style="color:var(--red)">WebGPU ${spec.name} error: ${err.message}</span><br><span style="color:var(--muted);font-size:12px;">Tip: Try Gemma 3 270M (~200 MB), Instant Analytics Engine, or Local Ollama.</span>`;
       }
       return;
     }
